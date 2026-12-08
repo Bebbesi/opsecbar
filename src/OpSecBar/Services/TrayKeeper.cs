@@ -21,8 +21,10 @@ public sealed class TrayKeeper : IDisposable
     /// <summary>Dopo l'avvio, per questo tempo ogni perdita del primo posto fa ripetere la registrazione.</summary>
     private const long StartupWindowMs = 120_000;
     /// <summary>A regime la registrazione si ripete solo se la nostra finestra è rimasta dietro più a lungo di così.</summary>
-    private const long LongGapMs = 400;
+    private const long LongGapMs = 1_500;
     private const long MinBroadcastGapMs = 8_000;
+    private static readonly TimeSpan StartupInterval = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan IdleInterval = TimeSpan.FromMilliseconds(1000);
 
     private readonly NotificationArea? _area;
     private readonly IntPtr _handle;
@@ -53,7 +55,7 @@ public sealed class TrayKeeper : IDisposable
         }
         catch (Exception ex) { Log.Warn("TrayKeeper: controllo di ManagedShell non trovato: " + ex.Message); }
 
-        _monitor = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromMilliseconds(100) };
+        _monitor = new DispatcherTimer(DispatcherPriority.Normal) { Interval = StartupInterval };
         _monitor.Tick += (_, _) => Check();
         _rebroadcast = new DispatcherTimer(DispatcherPriority.Normal);
         _rebroadcast.Tick += (_, _) => Broadcast();
@@ -85,6 +87,8 @@ public sealed class TrayKeeper : IDisposable
     {
         if (_managedShellMonitor?.IsEnabled == true) _managedShellMonitor.Stop(); // ManagedShell lo riavvia a ogni Resume
         long now = Environment.TickCount64;
+        bool inStartup = now - _startedAt < StartupWindowMs;
+        if (!inStartup && _monitor.Interval != IdleInterval) _monitor.Interval = IdleInterval;
         if (!RaiseIfBehind())
         {
             _lastOnTop = now;
@@ -92,7 +96,7 @@ public sealed class TrayKeeper : IDisposable
         }
         // Dietro a Explorer per un solo giro di controllo, a regime, è normale (un click sulla taskbar di Windows):
         // non vale la pena disturbare tutte le app. All'avvio, o dopo un'attesa lunga, sì.
-        bool lost = now - _startedAt < StartupWindowMs || now - _lastOnTop > LongGapMs;
+        bool lost = inStartup || now - _lastOnTop > LongGapMs;
         _lastOnTop = now;
         if (lost) Schedule(1200);
     }
