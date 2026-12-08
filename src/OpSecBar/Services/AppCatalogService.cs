@@ -51,6 +51,8 @@ public sealed class AppCatalogService
 {
     private volatile Task<List<AppEntry>>? _loadTask;   // tutte le app installate
     private volatile Task<List<AppEntry>>? _folderTask; // solo la cartella "Start Menu\Programs" dell'utente
+    private long _loadedAt;                             // tick dell'ultima lettura di shell:AppsFolder
+    private const long InstalledCacheTtlMs = 120_000;   // aggiorna periodicamente anche le app Store/MSIX
 
     private static readonly string[] SkippedExtensions = { ".url", ".chm", ".txt", ".htm", ".html", ".pdf", ".rtf", ".msc" };
     private static readonly string[] SkippedWords = { "uninstall", "disinstalla", "readme", "leggimi" };
@@ -59,7 +61,12 @@ public sealed class AppCatalogService
     public Task<List<AppEntry>> GetAppsAsync(bool refresh = false)
     {
         Task<List<AppEntry>>? task = _loadTask;
-        if (task == null || refresh || task.IsFaulted) _loadTask = task = RunSta(Enumerate, "Enumerazione app installate fallita");
+        bool expired = Environment.TickCount64 - Volatile.Read(ref _loadedAt) > InstalledCacheTtlMs;
+        if (task == null || refresh || expired || task.IsFaulted)
+        {
+            Volatile.Write(ref _loadedAt, Environment.TickCount64);
+            _loadTask = task = RunSta(Enumerate, "Enumerazione app installate fallita");
+        }
         return task;
     }
 
@@ -101,35 +108,48 @@ public sealed class AppCatalogService
     // ---- Cartella "Start Menu\Programs" dell'utente ---------------------------------------------
 
     private static readonly string[] StartFolderExtensions = { ".lnk", ".url", ".appref-ms", ".exe" };
-    private System.IO.FileSystemWatcher? _watcher;
+    private List<System.IO.FileSystemWatcher>? _watchers;
 
     private static string StartFolder => Environment.GetFolderPath(Environment.SpecialFolder.Programs);
 
-    /// <summary>Un collegamento aggiunto o tolto (app installata o rimossa): alla prossima apertura l'elenco viene riletto.</summary>
+    /// <summary>
+    /// Osserva entrambe le cartelle del menu Start (utente corrente e tutti gli utenti): appena un programma viene
+    /// installato o aggiunto un collegamento, la cache viene invalidata e alla prossima apertura l'elenco si aggiorna.
+    /// </summary>
     private void WatchStartFolder()
     {
-        if (_watcher != null) return;
-        try
+        if (_watchers != null) return;
+        _watchers = new List<System.IO.FileSystemWatcher>();
+        string[] roots =
         {
-            string root = StartFolder;
-            if (!System.IO.Directory.Exists(root)) return;
-            _watcher = new System.IO.FileSystemWatcher(root)
+            Environment.GetFolderPath(Environment.SpecialFolder.StartMenu),
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonStartMenu)
+        };
+        foreach (string root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (string.IsNullOrWhiteSpace(root) || !System.IO.Directory.Exists(root)) continue;
+            try
             {
-                IncludeSubdirectories = true,
-                NotifyFilter = System.IO.NotifyFilters.FileName | System.IO.NotifyFilters.DirectoryName | System.IO.NotifyFilters.LastWrite
-            };
-            void Invalidate(object? sender, EventArgs e)
-            {
-                _folderTask = null;
-                _loadTask = null;
+                var watcher = new System.IO.FileSystemWatcher(root)
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = System.IO.NotifyFilters.FileName | System.IO.NotifyFilters.DirectoryName | System.IO.NotifyFilters.LastWrite
+                };
+                void Invalidate(object? sender, EventArgs e)
+                {
+                    _folderTask = null;
+                    _loadTask = null;
+                }
+                watcher.Created += Invalidate;
+                watcher.Deleted += Invalidate;
+                watcher.Changed += Invalidate;
+                watcher.Renamed += Invalidate;
+                watcher.Error += Invalidate;
+                watcher.EnableRaisingEvents = true;
+                _watchers.Add(watcher);
             }
-            _watcher.Created += Invalidate;
-            _watcher.Deleted += Invalidate;
-            _watcher.Changed += Invalidate;
-            _watcher.Renamed += Invalidate;
-            _watcher.EnableRaisingEvents = true;
+            catch (Exception ex) { Log.Warn($"Sorveglianza della cartella del menu Start ({root}): " + ex.Message); }
         }
-        catch (Exception ex) { Log.Warn("Sorveglianza della cartella del menu Start: " + ex.Message); }
     }
 
     private static List<AppEntry> EnumerateStartFolder(List<AppEntry> installed)
