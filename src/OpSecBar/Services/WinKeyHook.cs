@@ -25,6 +25,8 @@ public sealed class WinKeyHook : IDisposable
     private readonly HookProc _proc; // tenuto in un campo: il delegate non deve essere raccolto dal GC
     private readonly Action _onWinKey; // deve tornare subito (l'hook non può bloccare la tastiera): usare BeginInvoke
     private IntPtr _hook;
+    private Thread? _thread;
+    private uint _threadId;
     private bool _winDown, _combo;
 
     public WinKeyHook(Action onWinKey)
@@ -35,22 +37,36 @@ public sealed class WinKeyHook : IDisposable
 
     public bool IsInstalled => _hook != IntPtr.Zero;
 
-    /// <summary>Va chiamato dal thread della UI (serve un ciclo di messaggi).</summary>
+    /// <summary>Avvia l'hook su un thread dedicato: se la UI è occupata la tastiera di sistema non rallenta.</summary>
     public void Install()
     {
-        if (_hook != IntPtr.Zero) return;
-        using var process = Process.GetCurrentProcess();
-        using var module = process.MainModule;
-        _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(module?.ModuleName), 0);
-        if (_hook == IntPtr.Zero) Log.Warn("Hook del tasto Windows non installato: errore " + Marshal.GetLastWin32Error());
+        if (_thread != null) return;
+        using var ready = new ManualResetEventSlim();
+        _thread = new Thread(() =>
+        {
+            _threadId = GetCurrentThreadId();
+            using (var process = Process.GetCurrentProcess())
+            using (var module = process.MainModule)
+                _hook = SetWindowsHookEx(WH_KEYBOARD_LL, _proc, GetModuleHandle(module?.ModuleName), 0);
+            if (_hook == IntPtr.Zero) Log.Warn("Hook del tasto Windows non installato: errore " + Marshal.GetLastWin32Error());
+            ready.Set();
+            while (GetMessage(out MSG msg, IntPtr.Zero, 0, 0) > 0) { }
+            if (_hook != IntPtr.Zero) UnhookWindowsHookEx(_hook);
+            _hook = IntPtr.Zero;
+            _winDown = false;
+            _combo = false;
+        }) { IsBackground = true, Name = "WinKeyHook", Priority = ThreadPriority.AboveNormal };
+        _thread.Start();
+        ready.Wait(2000);
     }
 
     public void Uninstall()
     {
-        if (_hook == IntPtr.Zero) return;
-        UnhookWindowsHookEx(_hook);
-        _hook = IntPtr.Zero;
-        _winDown = false;
+        if (_thread == null) return;
+        PostThreadMessage(_threadId, 0x0012 /* WM_QUIT */, IntPtr.Zero, IntPtr.Zero);
+        _thread.Join(1000);
+        _thread = null;
+        _threadId = 0;
     }
 
     public void Dispose() => Uninstall();
@@ -133,10 +149,16 @@ public sealed class WinKeyHook : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT { public uint type; public InputUnion U; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public Native.POINT pt; }
+
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint threadId);
     [DllImport("user32.dll")] private static extern bool UnhookWindowsHookEx(IntPtr hook);
     [DllImport("user32.dll")] private static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vk);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint SendInput(uint count, INPUT[] inputs, int size);
+    [DllImport("user32.dll")] private static extern int GetMessage(out MSG msg, IntPtr hwnd, uint min, uint max);
+    [DllImport("user32.dll")] private static extern bool PostThreadMessage(uint thread, uint msg, IntPtr wParam, IntPtr lParam);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr GetModuleHandle(string? name);
 }

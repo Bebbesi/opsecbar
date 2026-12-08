@@ -35,6 +35,7 @@ public sealed class ClickShield : IDisposable
     private readonly Action<Action> _onUi;
     private readonly object _gate = new();
     private uint _pendingDown, _pendingUp; // pressione trattenuta e rilascio arrivato prima dell'attivazione
+    private long _pendingTick;
     private Native.POINT _pendingPt;
     // Ultimo punto in cui l'utente ha portato il mouse. I giochi a cursore bloccato (VRChat, Unity) lo riportano al
     // centro dello schermo a ogni frame con SetCursorPos, che non passa dall'hook: al momento del click la posizione
@@ -55,7 +56,7 @@ public sealed class ClickShield : IDisposable
     {
         Native.GetWindowThreadProcessId(hwnd, out uint pid);
         string name = "?";
-        try { name = Process.GetProcessById((int)pid).ProcessName; } catch { }
+        try { using var p = Process.GetProcessById((int)pid); name = p.ProcessName; } catch { }
         return $"{hwnd:X}({name})";
     }
 
@@ -145,6 +146,12 @@ public sealed class ClickShield : IDisposable
         };
         lock (_gate)
         {
+            // Se la UI è in ritardo o occupata, non trattenere i click oltre 1 secondo.
+            if (_pendingDown != 0 && Environment.TickCount64 - _pendingTick > 1000)
+            {
+                _pendingDown = 0;
+                _pendingUp = 0;
+            }
             if (_pendingDown != 0)
             {
                 // In attesa dell'attivazione: il rilascio dello stesso tasto viene trattenuto e reinviato dopo.
@@ -158,10 +165,11 @@ public sealed class ClickShield : IDisposable
                 pt = _lastMovePt; // il gioco ha spostato il cursore: vale il punto dove l'utente l'aveva portato
                 shield = true;
             }
-            Trace($"down {down:X} at {pt.X},{pt.Y} under={Describe(WindowFromPoint(pt))} fg={Describe(Native.GetForegroundWindow())} shield={shield}");
+            if (Debug) Trace($"down {down:X} at {pt.X},{pt.Y} under={Describe(WindowFromPoint(pt))} fg={Describe(Native.GetForegroundWindow())} shield={shield}");
             if (!shield) return false;
             _pendingDown = down;
             _pendingUp = 0;
+            _pendingTick = Environment.TickCount64;
             // Nell'hook si fa il minimo: il cambio di primo piano può attendere il thread del gioco.
             _pendingPt = pt;
             _onUi(() => ActivateAndReplay(ours));
@@ -181,7 +189,7 @@ public sealed class ClickShield : IDisposable
         try
         {
             Native.ForceForeground(ours, allowKeyTap: true);
-            Trace($"activate {Describe(ours)} -> fg={Describe(Native.GetForegroundWindow())}");
+            if (Debug) Trace($"activate {Describe(ours)} -> fg={Describe(Native.GetForegroundWindow())}");
             if (Native.GetForegroundWindow() != ours) Log.Warn("ClickShield: la barra non ha preso il primo piano");
         }
         catch (Exception ex) { Log.Error("ClickShield.Activate", ex); }
@@ -208,7 +216,7 @@ public sealed class ClickShield : IDisposable
                 } } });
             if (down != 0) inputs.Add(new INPUT { type = 0, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = down, dwExtraInfo = Marker } } });
             if (up != 0) inputs.Add(new INPUT { type = 0, U = new InputUnion { mi = new MOUSEINPUT { dwFlags = up, dwExtraInfo = Marker } } });
-            Trace($"replay down={down:X} up={up:X} at {pt.X},{pt.Y}");
+            if (Debug) Trace($"replay down={down:X} up={up:X} at {pt.X},{pt.Y}");
             if (inputs.Count > 0) SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
         }
     }

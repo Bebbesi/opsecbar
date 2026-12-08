@@ -90,11 +90,28 @@ internal static class Native
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint attach, uint attachTo, bool fAttach);
+    [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 
     /// <summary>
+    /// True se la finestra risponde ai messaggi entro <paramref name="timeoutMs"/> ms.
+    /// Evita di agganciarsi con AttachThreadInput a un'app bloccata (es. Unity durante una compilazione),
+    /// che altrimenti congelerebbe anche il thread UI di OpSecBar.
+    /// </summary>
+    public static bool IsWindowResponsive(IntPtr hWnd, uint timeoutMs = 100)
+    {
+        if (hWnd == IntPtr.Zero || IsHungAppWindow(hWnd)) return false;
+        const uint SMTO_BLOCK = 0x1, SMTO_ABORTIFHUNG = 0x2;
+        return SendMessageTimeout(hWnd, 0 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero,
+            SMTO_BLOCK | SMTO_ABORTIFHUNG, timeoutMs, out _) != IntPtr.Zero;
+    }
+
+    /// <summary>
     /// Porta una nostra finestra in primo piano anche quando l'input non è partito dalla nostra app
-    /// (es. menu Start aperto dal tasto Windows): ci si aggancia temporaneamente al thread in primo piano.
+    /// (es. menu Start aperto dal tasto Windows): ci si aggancia temporaneamente al thread in primo piano,
+    /// ma solo se quella finestra sta rispondendo (altrimenti AttachThreadInput bloccherebbe la nostra UI).
     /// </summary>
     public static void ForceForeground(IntPtr hWnd, bool allowKeyTap = true)
     {
@@ -102,12 +119,18 @@ internal static class Native
         if (foreground == hWnd) return;
         uint current = GetCurrentThreadId();
         uint other = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out _);
-        if (other != 0 && other != current)
+        if (other != 0 && other != current && IsWindowResponsive(foreground))
         {
-            AttachThreadInput(current, other, true);
-            SetForegroundWindow(hWnd);
-            BringWindowToTop(hWnd);
-            AttachThreadInput(current, other, false);
+            bool attached = AttachThreadInput(current, other, true);
+            try
+            {
+                SetForegroundWindow(hWnd);
+                BringWindowToTop(hWnd);
+            }
+            finally
+            {
+                if (attached) AttachThreadInput(current, other, false);
+            }
         }
         else SetForegroundWindow(hWnd);
 
