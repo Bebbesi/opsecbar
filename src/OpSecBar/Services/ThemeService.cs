@@ -380,6 +380,18 @@ public static class ThemeService
             BorderFx = BorderFx.TwinComets, BorderFxColor = "#FF2A2A", BorderFxSpeed = 1.3
         },
 
+        new()
+        {
+            // Windows 7 "Aero": vetro azzurro traslucido con riflesso, bordo bianco lucido e alone blu.
+            Name = "Windows Aero", Backdrop = BackdropMode.Glass, BackgroundColor = "#7FB8F0", BackgroundColor2 = "#2D6DB5", Opacity = 0.42,
+            ForegroundColor = "#FFFFFF", AccentColor = "#6FC3FF", PanelColor = "#2A5C94", PanelOpacity = 0.82,
+            CornerRadius = 8, BarHeight = 42, Margin = 4, IconSize = 24, IconSpacing = 5,
+            FontFamily = "Segoe UI", FontSize = 12,
+            BorderThickness = 1, BorderColor = "#B3FFFFFF", BorderColor2 = "#66143C70",
+            Shadow = true, ShadowGlow = true, ShadowColor = "#8037A0F0", ShadowSize = 14,
+            ClockColor = "#FFFFFF", ClockFont = "Segoe UI", DateColor = "#E3F2FF", VolumeColor = "#FFFFFF",
+            WidgetBackground = "#33FFFFFF", WidgetRadius = 6
+        },
         // ---- Temi divertenti -------------------------------------------------------------------
         new()
         {
