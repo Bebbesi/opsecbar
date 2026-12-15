@@ -1745,6 +1745,12 @@ public partial class SettingsWindow : Window
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0)
         });
         heroText.Children.Add(new TextBlock { Text = "Version " + u.CurrentLabel, FontSize = 12, Foreground = (Brush)FindResource("S.Text3"), Margin = new Thickness(0, 4, 0, 0) });
+        if (u.CurrentBuild != null)
+            heroText.Children.Add(new TextBlock
+            {
+                Text = "Beta Version could contain bugs", FontSize = 12, Foreground = BetaText.Foreground,
+                TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0)
+            });
         hero.Children.Add(heroText);
         PageHost.Children.Add(hero);
 
