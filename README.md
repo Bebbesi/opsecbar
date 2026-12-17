@@ -124,7 +124,7 @@ right-click it on the bar for quick actions or to remove it.
 | Uptime | time since Windows started | |
 | Timer | a countdown (plays a sound at zero) or a stopwatch | start / pause, right-click to reset |
 | Shortcut | the icon of an app, file, folder, website or command | opens it |
-| Text | any text, e.g. `$ whoami` for a terminal look | |
+| Text | any text, e.g. `$ whoami` for a terminal look |or any other text you want  |
 | Separator / Spacer | a thin line or empty space between items | |
 
 Added widgets use the bar's font and colors (or their own color), and the widget background pill from **Widgets**.
@@ -281,3 +281,6 @@ src/OpSecBar/
 
 Open windows, the system tray and AppBar registration use the open-source
 [ManagedShell](https://github.com/cairoshell/ManagedShell) library (Apache 2.0), the same one behind RetroBar and Cairo Shell.
+
+
+Created with opsec and osint 
