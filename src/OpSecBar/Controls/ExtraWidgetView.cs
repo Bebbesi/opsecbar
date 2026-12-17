@@ -26,6 +26,8 @@ public static class ExtraWidgetCatalog
         (ExtraWidgetKind.Battery, "Battery", "\uE83F", "Charge level and charging state."),
         (ExtraWidgetKind.Disk, "Disk space", "\uEDA2", "Free space on a drive."),
         (ExtraWidgetKind.Uptime, "Uptime", "\uE7E8", "Time since Windows started."),
+        (ExtraWidgetKind.PublicIp, "Public IP", "\uE774", "Your public IP address. Click to copy."),
+        (ExtraWidgetKind.Ping, "Ping monitor", "\uE839", "Latency to a host, updated every few seconds."),
         (ExtraWidgetKind.Timer, "Timer", "\uE916", "A countdown or a stopwatch."),
         (ExtraWidgetKind.Shortcut, "Shortcut", "\uE8A7", "Opens an app, file, folder or website."),
         (ExtraWidgetKind.Text, "Text", "\uE8D2", "Any text you like."),
@@ -43,6 +45,7 @@ public static class ExtraWidgetCatalog
         ExtraWidgetKind.Disk => ExtraWidgetView.DriveLabel(w.Target),
         ExtraWidgetKind.Shortcut => w.Label.Length > 0 ? w.Label : w.Target.Trim().Length > 0 ? ExtraWidgetView.TargetName(w.Target) : "Not set yet",
         ExtraWidgetKind.Text => w.Label.Length > 32 ? w.Label[..32] + "…" : w.Label,
+        ExtraWidgetKind.Ping => w.Target.Trim(),
         ExtraWidgetKind.Timer => w.Minutes <= 0 ? "Stopwatch" : $"{w.Minutes:0} min",
         ExtraWidgetKind.Spacer => $"{w.Width:0} px",
         _ => w.Label
@@ -147,7 +150,8 @@ public sealed class ExtraWidgetView : Button
 
     /// <summary>Un click fa qualcosa: gli altri widget non si evidenziano al passaggio del mouse.</summary>
     private bool Clickable => Model.Kind is ExtraWidgetKind.Shortcut or ExtraWidgetKind.Timer or ExtraWidgetKind.Cpu or
-        ExtraWidgetKind.Memory or ExtraWidgetKind.NetworkSpeed or ExtraWidgetKind.Battery or ExtraWidgetKind.Disk;
+        ExtraWidgetKind.Memory or ExtraWidgetKind.NetworkSpeed or ExtraWidgetKind.Battery or ExtraWidgetKind.Disk or
+        ExtraWidgetKind.PublicIp;
 
     public ExtraWidgetView(ExtraWidget model, bool horizontal)
     {
@@ -313,6 +317,27 @@ public sealed class ExtraWidgetView : Button
                 case ExtraWidgetKind.Uptime: ShowUptime(); break;
                 case ExtraWidgetKind.Timer: ShowTimer(); break;
                 case ExtraWidgetKind.Disk: ShowDisk(); break;
+                case ExtraWidgetKind.PublicIp: ShowPublicIp(); _ = RefreshNetAsync(); break;
+                case ExtraWidgetKind.Ping: ShowPing(); _ = RefreshNetAsync(); break;
+            }
+        }
+        catch (Exception ex) { Log.Warn($"Widget {Model.Kind}: {ex.Message}"); }
+    }
+
+    /// <summary>Lancia la sonda (condivisa e in cache) e, quando ha finito, ridisegna il widget sul thread dell'interfaccia.</summary>
+    private async Task RefreshNetAsync(bool force = false)
+    {
+        try
+        {
+            if (Model.Kind == ExtraWidgetKind.PublicIp)
+            {
+                await NetProbe.RefreshIpAsync(force);
+                ShowPublicIp();
+            }
+            else if (Model.Kind == ExtraWidgetKind.Ping)
+            {
+                await NetProbe.PingAsync(Model.Target);
+                ShowPing();
             }
         }
         catch (Exception ex) { Log.Warn($"Widget {Model.Kind}: {ex.Message}"); }
@@ -329,6 +354,10 @@ public sealed class ExtraWidgetView : Button
             case ExtraWidgetKind.Uptime:
             case ExtraWidgetKind.Disk:
                 return toMinute;
+            case ExtraWidgetKind.PublicIp:
+                return 30_000; // la rete viene contattata al massimo ogni 5 minuti (20 secondi se offline)
+            case ExtraWidgetKind.Ping:
+                return 5_000;
             case ExtraWidgetKind.Timer:
                 if (!WidgetTimers.IsRunning(Model.Id)) return null;
                 return 1000 - (int)(WidgetTimers.Elapsed(Model.Id).TotalMilliseconds % 1000);
@@ -381,6 +410,42 @@ public sealed class ExtraWidgetView : Button
         string value = up.TotalDays >= 1 ? $"{(int)up.TotalDays}d {up.Hours}h" : up.TotalHours >= 1 ? $"{up.Hours}h {up.Minutes}m" : $"{up.Minutes}m";
         DateTime since = DateTime.Now - up;
         Show("\uE7E8", Model.Label, value, $"Windows has been running for {value}\nsince {since.ToString("g", CultureInfo.CurrentCulture)}");
+    }
+
+    private void ShowPublicIp()
+    {
+        string? ip = NetProbe.PublicIp;
+        Show("\uE774", Model.Label, ip ?? "–", ip == null
+            ? "Public IP not available (offline?)"
+            : $"Public IP: {ip}\nClick to copy · Right-click to refresh");
+    }
+
+    private void ShowPing()
+    {
+        string host = Model.Target.Trim();
+        if (host.Length == 0)
+        {
+            Show("\uE839", Model.Label, "–", "Ping: choose a host in Settings");
+            return;
+        }
+        NetProbe.PingResult r = NetProbe.GetPing(host);
+        bool down = r.Known && r.Last < 0;
+        string value = !r.Known ? "…" : down ? "timeout" : $"{r.Last} ms";
+        if (!_horizontal && down) value = "×";
+        string tooltip = !r.Known ? $"Pinging {host}…" : $"Ping to {host}: {(down ? "no reply" : $"{r.Last} ms")}"
+            + (r.Average is double avg ? $"\nAverage of the last {r.History.Length}: {avg:0} ms" : "")
+            + $"\nLost: {r.Lost} of {r.History.Length}";
+        Show("\uE839", Model.Label, value, tooltip);
+        SetAlert(down);
+    }
+
+    /// <summary>Testo nel colore d'accento mentre qualcosa non va (timer finito, host che non risponde).</summary>
+    private void SetAlert(bool alert)
+    {
+        if (_text == null || alert == _alert) return;
+        _alert = alert;
+        if (alert) _text.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+        else SetBrush(_text, TextBlock.ForegroundProperty, Model.Color, "FgBrush");
     }
 
     private void ShowTimer()
@@ -481,6 +546,7 @@ public sealed class ExtraWidgetView : Button
             {
                 case ExtraWidgetKind.Shortcut: Launch(Model.Target); break;
                 case ExtraWidgetKind.Timer: WidgetTimers.Toggle(Model.Id); break;
+                case ExtraWidgetKind.PublicIp: CopyIp(); break;
                 case ExtraWidgetKind.Cpu:
                 case ExtraWidgetKind.Memory:
                 case ExtraWidgetKind.NetworkSpeed:
@@ -512,6 +578,10 @@ public sealed class ExtraWidgetView : Button
                     yield return ("Open file location", "\uE8B7", () =>
                         Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = false })?.Dispose());
                 break;
+            case ExtraWidgetKind.PublicIp:
+                if (NetProbe.PublicIp != null) yield return ("Copy IP address", "\uE8C8", CopyIp);
+                yield return ("Refresh", "\uE72C", () => _ = RefreshNetAsync(force: true));
+                break;
             case ExtraWidgetKind.Cpu:
             case ExtraWidgetKind.Memory:
             case ExtraWidgetKind.NetworkSpeed:
@@ -528,6 +598,14 @@ public sealed class ExtraWidgetView : Button
                 yield return ("Date and time settings", "\uE775", () => OpenUri("ms-settings:dateandtime"));
                 break;
         }
+    }
+
+    private static void CopyIp()
+    {
+        string? ip = NetProbe.PublicIp;
+        if (ip == null) return;
+        try { Clipboard.SetText(ip); }
+        catch (Exception ex) { Log.Warn("Copia dell'IP: " + ex.Message); } // gli Appunti possono essere occupati da un'altra app
     }
 
     /// <summary>Apre ciò che indica un collegamento: file, cartella, app, indirizzo web o comando con argomenti.</summary>
