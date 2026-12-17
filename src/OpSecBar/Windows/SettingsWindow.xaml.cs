@@ -1089,6 +1089,16 @@ public partial class SettingsWindow : Window
                     FormatCtl(w.Format, "HH:mm", v => Change(() => w.Format = v)));
                 break;
 
+            case ExtraWidgetKind.Ping:
+                Row(card, "Host", "A name or IP address, such as 1.1.1.1, 8.8.8.8 or example.com. Pinged every 5 seconds.",
+                    TextCtl(() => w.Target, v => Change(() => w.Target = v.Trim())));
+                Row(card, "Label", null, LabelBox());
+                break;
+
+            case ExtraWidgetKind.PublicIp:
+                Row(card, "Label", "Text before the address. The address is looked up through api.ipify.org, at most every 5 minutes.", LabelBox());
+                break;
+
             case ExtraWidgetKind.Disk:
                 Row(card, "Drive", null, DriveCtl(w, Change));
                 Row(card, "Label", "Text before the free space.", LabelBox());

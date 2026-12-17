@@ -33,7 +33,7 @@ public enum StartAppSource { StartMenuFolder, AllInstalled }
 public enum StartAppLayout { List, Compact, Columns, Grid, Grouped }
 
 /// <summary>Widget che si possono aggiungere alla barra, anche più volte (es. più orologi del mondo).</summary>
-public enum ExtraWidgetKind { Text, WorldClock, NetworkSpeed, Cpu, Memory, Battery, Disk, Uptime, Shortcut, Timer, Separator, Spacer }
+public enum ExtraWidgetKind { Text, WorldClock, NetworkSpeed, Cpu, Memory, Battery, Disk, Uptime, Shortcut, Timer, Separator, Spacer, PublicIp, Ping }
 
 /// <summary>
 /// Un widget aggiunto alla barra. Ogni istanza ha le sue opzioni; quelle che non riguardano il suo tipo restano
@@ -79,6 +79,9 @@ public class ExtraWidget
                 break;
             case ExtraWidgetKind.NetworkSpeed:
                 widget.ShowIcon = false; // le frecce di download e upload bastano
+                break;
+            case ExtraWidgetKind.Ping:
+                widget.Target = "1.1.1.1";
                 break;
             case ExtraWidgetKind.Disk:
                 widget.Target = System.IO.Path.GetPathRoot(Environment.SystemDirectory) ?? "C:\\";
