@@ -2,7 +2,7 @@ using System.Runtime.CompilerServices;
 using OpSecBar.Services;
 
 namespace OpSecBar;
-
+// opsecbar.cs 
 public static class Program
 {
     public const string ExitEventName = "Local\\OpSecBar.Exit";
@@ -10,9 +10,9 @@ public static class Program
 
     /// <summary>
     /// Modalità:
-    ///   OpSecBar.exe                 avvia la taskbar
-    ///   OpSecBar.exe --restore       chiude OpSecBar (se attivo) e ripristina la taskbar di Windows
-    ///   OpSecBar.exe --watchdog PID  (interno) ripristina la taskbar se il processo PID termina in modo anomalo
+    ///   OpSecBar.exe                 starts opsecbar.exe
+    ///   OpSecBar.exe --restore       closes opsecbar if active and restores windows explorer taskbar
+    ///   OpSecBar.exe --watchdog PID r resotres the taskbar
     ///   OpSecBar.exe --mock-crash    mostra il popup di segnalazione crash con un rapporto finto (prova)
     /// </summary>
     [STAThread]
