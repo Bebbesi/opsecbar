@@ -867,11 +867,8 @@ public partial class TaskbarWindow : AppBarWindow
         SetColor(VolumeGlyph, t.VolumeColor, "IconBrush");
         SetColor(VolumeText, t.VolumeColor, "FgBrush");
 
-        if (string.IsNullOrWhiteSpace(t.ClockFont)) ClockTime.ClearValue(TextBlock.FontFamilyProperty);
-        else
-        {
-            try { ClockTime.FontFamily = new FontFamily(t.ClockFont); } catch { ClockTime.ClearValue(TextBlock.FontFamilyProperty); }
-        }
+        if (ThemeService.ParseFont(t.ClockFont) is { } clockFont) ClockTime.FontFamily = clockFont;
+        else ClockTime.ClearValue(TextBlock.FontFamilyProperty);
         if (t.ClockFontSize > 0) ClockTime.FontSize = Math.Clamp(t.ClockFontSize, 8, 28);
         else ClockTime.ClearValue(TextBlock.FontSizeProperty);
         ClockTime.FontWeight = t.ClockBold ? FontWeights.SemiBold : FontWeights.Normal;

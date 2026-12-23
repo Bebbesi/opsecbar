@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Media;
 using OpSecBar.Core;
@@ -438,14 +439,31 @@ public static class ThemeService
 
     // ---- Colori ---------------------------------------------------------------------------------
 
+    /// <summary>
+    /// I temi si scaricano e si condividono: da un file valgono solo i colori #RRGGBB (anche con la trasparenza) e i nomi.
+    /// WPF accetterebbe anche "ContextColor http://…", che apre un file o un indirizzo di rete scelto da chi ha scritto il tema.
+    /// </summary>
+    private static readonly Regex PlainColor = new("^(#[0-9a-f]{3,8}|[a-z]+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     public static Color ParseColor(string? hex, Color fallback)
     {
         try
         {
-            if (!string.IsNullOrWhiteSpace(hex) && ColorConverter.ConvertFromString(hex.Trim()) is Color c) return c;
+            if (hex?.Trim() is { } text && PlainColor.IsMatch(text) && ColorConverter.ConvertFromString(text) is Color c) return c;
         }
         catch { }
         return fallback;
+    }
+
+    /// <summary>
+    /// Font di un tema, o null se non è indicato. In WPF "cartella#Nome" carica il font da quella cartella, anche di un
+    /// altro PC (\\server\…): per lo stesso motivo dei colori valgono solo i nomi dei font installati.
+    /// </summary>
+    public static FontFamily? ParseFont(string? names)
+    {
+        if (string.IsNullOrWhiteSpace(names) || names.Contains('#')) return null;
+        try { return new FontFamily(names); }
+        catch { return null; }
     }
 
     public static string ToHex(Color c) => c.A == 255 ? $"#{c.R:X2}{c.G:X2}{c.B:X2}" : $"#{c.A:X2}{c.R:X2}{c.G:X2}{c.B:X2}";
@@ -501,10 +519,7 @@ public static class ThemeService
         res["AppIconTintOpacity"] = t.IconStyle switch { IconStyle.Monochrome => 1.0, IconStyle.Tinted => 0.55, _ => 0.0 };
         res["AppIconTintVisibility"] = t.IconStyle == IconStyle.Original ? Visibility.Collapsed : Visibility.Visible;
 
-        FontFamily font;
-        try { font = new FontFamily(string.IsNullOrWhiteSpace(t.FontFamily) ? "Segoe UI" : t.FontFamily); }
-        catch { font = new FontFamily("Segoe UI"); }
-        res["BarFont"] = font;
+        res["BarFont"] = ParseFont(t.FontFamily) ?? new FontFamily("Segoe UI");
         res["BarFontSize"] = Math.Clamp(t.FontSize, 8, 24);
         res["BarIconSize"] = Math.Clamp(t.IconSize, 12, 64);
         res["BarIconSpacing"] = new Thickness(Math.Clamp(t.IconSpacing, 0, 24) / 2);
