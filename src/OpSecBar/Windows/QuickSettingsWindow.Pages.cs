@@ -20,9 +20,10 @@ public partial class QuickSettingsWindow
     // Wi-Fi
     private static List<WifiNetwork> _wifiNetworks = new(); // ultimo elenco: riaprendo la pagina compare subito
     private static WifiListState _wifiState = WifiListState.Ok;
-    private readonly HashSet<string> _wifiNeedsPassword = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _wifiNeedsPassword = new(StringComparer.Ordinal); // chiavi delle reti, come _wifiOpen
     private string? _wifiOpen, _wifiMessage;
     private string _wifiPassword = "";
+    private PasswordBox? _wifiPasswordBox;
     private bool _wifiBusy, _wifiScanning;
 
     // Bluetooth
@@ -268,7 +269,7 @@ public partial class QuickSettingsWindow
         {
             // Prima l'elenco che Windows ha già (immediato), poi una nuova ricerca che lo aggiorna.
             (_wifiState, _wifiNetworks) = await WifiService.ListAsync(scan: false);
-            if (_page == Page.Wifi) RenderWifi();
+            ShowWifiList();
             if (scan && _radios.WifiOn && _wifiState == WifiListState.Ok)
             {
                 (_wifiState, _wifiNetworks) = await WifiService.ListAsync(scan: true);
@@ -278,8 +279,19 @@ public partial class QuickSettingsWindow
         finally
         {
             _wifiScanning = false;
-            if (_page == Page.Wifi) RenderWifi();
+            ShowWifiList();
         }
+    }
+
+    /// <summary>
+    /// È arrivato un nuovo elenco. Mentre si digita una password quello sullo schermo resta fermo: ricostruirlo
+    /// rimetterebbe il cursore all'inizio del campo, e il resto della password finirebbe davanti a quello già scritto.
+    /// </summary>
+    private void ShowWifiList()
+    {
+        if (_page != Page.Wifi) return;
+        if (_wifiPasswordBox is not { } box || (!box.IsKeyboardFocused && box.Password.Length == 0)) RenderWifi();
+        else if (!_wifiScanning && SubList.Children[^1] is TextBlock searching) SubList.Children.Remove(searching);
     }
 
     private static string SignalGlyph(int bars) => bars switch { <= 1 => "", 2 => "", 3 => "", _ => "" };
@@ -288,6 +300,7 @@ public partial class QuickSettingsWindow
     {
         if (_page != Page.Wifi) return;
         SubList.Children.Clear();
+        _wifiPasswordBox = null;
         if (!_radios.WifiOn)
         {
             AddNote("Wi-Fi is off.");
@@ -308,30 +321,30 @@ public partial class QuickSettingsWindow
             return;
         }
 
-        PasswordBox? focus = null;
         foreach (WifiNetwork network in _wifiNetworks)
         {
-            bool open = network.Ssid == _wifiOpen;
-            string status = network.Connected ? "Connected" : network.Saved ? "Saved" : network.Enterprise ? "Needs sign-in" : network.Secured ? "Secured" : "Open";
+            bool open = network.Key == _wifiOpen;
+            string status = network.Connected ? "Connected" : network.Saved ? "Saved" : network.Enterprise ? "Needs sign-in" : network.Secured ? "Secured"
+                : network.Suspicious ? "Open, not the network you saved" : "Open";
             SubList.Children.Add(Row(SignalGlyph(network.Bars), network.Ssid, status, network.Connected, network.Secured ? "" : null,
-                () => OpenWifi(open ? null : network.Ssid), open ? WifiDetails(network, out focus) : null));
+                () => OpenWifi(open ? null : network.Key), open ? WifiDetails(network) : null));
         }
         if (_wifiScanning) AddNote("Searching…");
-        if (focus != null) Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { focus.Focus(); Keyboard.Focus(focus); });
+        // Una password già presente è quella appena rifiutata: selezionata, la si sostituisce scrivendo.
+        if (_wifiPasswordBox is { } focus) Dispatcher.BeginInvoke(DispatcherPriority.Input, () => { focus.Focus(); Keyboard.Focus(focus); focus.SelectAll(); });
     }
 
-    private void OpenWifi(string? ssid)
+    private void OpenWifi(string? key)
     {
         if (_wifiBusy) return;
-        _wifiOpen = ssid;
+        _wifiOpen = key;
         _wifiMessage = null;
         _wifiPassword = "";
         RenderWifi();
     }
 
-    private FrameworkElement WifiDetails(WifiNetwork network, out PasswordBox? focus)
+    private FrameworkElement WifiDetails(WifiNetwork network)
     {
-        focus = null;
         StackPanel details = Details();
         if (_wifiMessage != null) details.Children.Add(Note(_wifiMessage, new Thickness(0, 0, 0, 8)));
         if (_wifiBusy) return details;
@@ -346,7 +359,7 @@ public partial class QuickSettingsWindow
             details.Children.Add(Note("This network asks for a work or school sign-in.", new Thickness(0, 0, 0, 8)));
             buttons.Children.Add(Pill("Connect in Windows", () => OpenShell("ms-availablenetworks:")));
         }
-        else if (network.Secured && (!network.Saved || _wifiNeedsPassword.Contains(network.Ssid)))
+        else if (network.Secured && (!network.Saved || _wifiNeedsPassword.Contains(network.Key)))
         {
             var box = new PasswordBox { Password = _wifiPassword, ToolTip = "Network password" };
             Button connect = Pill("Connect", () => ConnectWifi(network, _wifiPassword), primary: true, enabled: _wifiPassword.Length > 0);
@@ -363,11 +376,13 @@ public partial class QuickSettingsWindow
             };
             details.Children.Add(Field(box, "Password"));
             buttons.Children.Add(connect);
-            focus = box;
+            _wifiPasswordBox = box;
         }
         else
         {
-            buttons.Children.Add(Pill("Connect", () => ConnectWifi(network, null), primary: true));
+            if (network.Suspicious)
+                details.Children.Add(Note("You saved a network with this name that asks for a password. This one doesn't, so it could be a fake that watches what you do online.", new Thickness(0, 0, 0, 8)));
+            buttons.Children.Add(Pill(network.Suspicious ? "Connect anyway" : "Connect", () => ConnectWifi(network, null), primary: !network.Suspicious));
         }
         details.Children.Add(buttons);
         return details;
@@ -379,22 +394,24 @@ public partial class QuickSettingsWindow
         _wifiBusy = true;
         _wifiMessage = "Connecting…";
         RenderWifi();
+        // Mentre si digitava la password può essere arrivato un elenco più recente.
+        network = _wifiNetworks.FirstOrDefault(n => n.Key == network.Key) ?? network;
 
         WifiConnectOutcome outcome = await WifiService.ConnectAsync(network, password);
         _wifiBusy = false;
         switch (outcome)
         {
             case WifiConnectOutcome.Connected:
-                _wifiNeedsPassword.Remove(network.Ssid);
+                _wifiNeedsPassword.Remove(network.Key);
                 _wifiOpen = _wifiMessage = null;
                 _wifiPassword = "";
                 break;
             case WifiConnectOutcome.NeedsPassword:
-                _wifiNeedsPassword.Add(network.Ssid);
+                _wifiNeedsPassword.Add(network.Key);
                 _wifiMessage = "Enter the network password.";
                 break;
             case WifiConnectOutcome.WrongPassword:
-                _wifiNeedsPassword.Add(network.Ssid);
+                _wifiNeedsPassword.Add(network.Key);
                 _wifiMessage = "That password didn't work.";
                 break;
             case WifiConnectOutcome.TimedOut:
