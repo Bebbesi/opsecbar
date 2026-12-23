@@ -62,6 +62,10 @@ Type: files; Name: "{userprograms}\OpSec Bar.lnk"
 Name: "{userprograms}\Open TaskBar"; Filename: "{app}\OpSecBar.exe"; WorkingDir: "{app}"
 
 [Run]
+; PrepareToInstall may have ended a copy that runs from another folder: bring the Windows taskbar back in any case.
+Filename: "{app}\OpSecBar.exe"; Parameters: "--restore"; Flags: runhidden
+; Only when installing for the first time: an update leaves this choice as it is.
+Filename: "{app}\OpSecBar.exe"; Parameters: "--autostart-on"; Description: "Start Open TaskBar when I sign in"; Flags: runhidden postinstall skipifsilent; Check: not IsUpdate
 Filename: "{app}\OpSecBar.exe"; Description: "Start Open TaskBar"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
@@ -73,14 +77,19 @@ Filename: "{app}\OpSecBar.exe"; Parameters: "--restore"; RunOnceId: "RestoreTask
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "OpSecBar"; Flags: dontcreatekey uninsdeletevalue
 
 [Code]
-// Updating an existing install: say so on the Welcome page.
+var
+  WasInstalled: Boolean;
+
+// True when updating an existing install. Read once at the start: later the new files are there in any case.
 function IsUpdate: Boolean;
 begin
-  Result := FileExists(ExpandConstant('{localappdata}\Programs\OpSecBar\OpSecBar.exe'));
+  Result := WasInstalled;
 end;
 
+// Updating an existing install: say so on the Welcome page.
 procedure InitializeWizard;
 begin
+  WasInstalled := FileExists(ExpandConstant('{localappdata}\Programs\OpSecBar\OpSecBar.exe'));
   if IsUpdate then
   begin
     WizardForm.WelcomeLabel1.Caption := 'Update Open TaskBar';

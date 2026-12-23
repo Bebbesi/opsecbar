@@ -102,9 +102,10 @@ public partial class App : Application
         {
             Log.Info($"Avvio OpSecBar {GetType().Assembly.GetName().Version} su {Environment.OSVersion.Version}");
 
+            bool firstRun = !System.IO.File.Exists(AppPaths.SettingsFile);
             SettingsService = new SettingsService();
             ThemeService.ApplyResources(Settings.Theme);
-            AutoStartService.Sync(Settings.AutoStart);
+            Settings.AutoStart = AutoStartService.Sync(Settings.AutoStart);
 
             ShellConfig config = ShellManager.DefaultShellConfig;
             config.EnableTasksService = true;
@@ -153,7 +154,7 @@ public partial class App : Application
             _clickShield = new ClickShield(a => Dispatcher.BeginInvoke(a));
             _clickShield.Install();
             WatchForeground();
-            SeedDefaultsOnFirstRun();
+            if (firstRun) SeedDefaults();
             _ = Catalog.GetStartAppsAsync(Settings.StartAppSource);
             if (Settings.ShowQuickSettings && Settings.CustomQuickSettings) QuickSettingsWindow.Preload();
 
@@ -542,11 +543,11 @@ public partial class App : Application
         catch (Exception ex) { Log.Error("Menu Start da tastiera", ex); }
     }
 
-    private async void SeedDefaultsOnFirstRun()
+    /// <summary>Primo avvio: Esplora file fissato alla barra e qualche preferito nel menu Start.</summary>
+    private async void SeedDefaults()
     {
         try
         {
-            if (System.IO.File.Exists(AppPaths.SettingsFile)) return;
             var apps = await Catalog.GetAppsAsync();
             foreach (string id in new[]
                      {

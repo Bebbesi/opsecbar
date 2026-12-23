@@ -13,6 +13,7 @@ public static class Program
     ///   OpSecBar.exe                 starts opsecbar.exe
     ///   OpSecBar.exe --restore       closes opsecbar if active and restores windows explorer taskbar
     ///   OpSecBar.exe --watchdog PID r resotres the taskbar
+    ///   OpSecBar.exe --autostart-on  attiva l'avvio con Windows ed esce (lo usa il programma di installazione)
     ///   OpSecBar.exe --mock-crash    mostra il popup di segnalazione crash con un rapporto finto (prova)
     /// </summary>
     [STAThread]
@@ -35,6 +36,12 @@ public static class Program
                 }
             }
             TaskbarGuard.ForceRestore();
+            return 0;
+        }
+
+        if (args.Length >= 1 && args[0] == "--autostart-on")
+        {
+            AutoStartService.Set(true);
             return 0;
         }
 

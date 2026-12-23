@@ -1,3 +1,4 @@
+using System.IO;
 using Microsoft.Win32;
 using OpSecBar.Core;
 
@@ -33,18 +34,25 @@ public static class AutoStartService
     }
 
     /// <summary>
-    /// All'avvio allinea il registro all'impostazione salvata: aggiorna il percorso se l'eseguibile è stato spostato
-    /// e rimuove la voce se l'avvio automatico è disattivato.
+    /// All'avvio fa fede il registro, dove la voce la mette solo una scelta dell'utente (Impostazioni o programma di
+    /// installazione): se manca non la si ricrea. Se l'eseguibile che indica non c'è più è stato spostato, e si aggiorna il
+    /// percorso; se c'è ancora la voce è di un'altra copia, e provare questa non deve prenderne il posto.
+    /// Restituisce lo stato effettivo, o <paramref name="saved"/> se il registro non è leggibile.
     /// </summary>
-    public static void Sync(bool enabled)
+    public static bool Sync(bool saved)
     {
         try
         {
             string? current;
             using (var key = Registry.CurrentUser.OpenSubKey(RunKey)) current = key?.GetValue(ValueName) as string;
-            if (enabled && current != Command) Set(true);
-            else if (!enabled && current != null) Set(false);
+            if (string.IsNullOrEmpty(current)) return false;
+            if (current != Command && !File.Exists(current.Split('"').ElementAtOrDefault(1))) Set(true); // "percorso" --autostart
+            return true;
         }
-        catch (Exception ex) { Log.Error("Sincronizzazione avvio automatico", ex); }
+        catch (Exception ex)
+        {
+            Log.Error("Sincronizzazione avvio automatico", ex);
+            return saved;
+        }
     }
 }

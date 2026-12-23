@@ -333,7 +333,7 @@ public class AppSettings : ObservableObject
     private bool _showMediaPlayer = true, _showMediaTitle = true, _showClock = true, _showDate = true, _showSeconds;
     private bool _clock24h = true, _showTray = true, _showQuickSettings = true, _showStartButton = true, _showSysInfo;
     private bool _showRunningApps = true, _showPinnedApps = true, _groupWindows = true, _showWindowPreviews = true;
-    private bool _autoStart = true, _hideWindowsTaskbar = true, _autoUpdate = true, _preReleaseUpdates;
+    private bool _autoStart, _hideWindowsTaskbar = true, _autoUpdate = true, _preReleaseUpdates;
     private double _startMenuWidth = 420, _startMenuHeight = 600;
     private bool _startShowFavorites = true, _startShowRecent = true, _startHideUserName, _useWinKey = true;
     private StartAppSource _startAppSource = StartAppSource.AllInstalled;
