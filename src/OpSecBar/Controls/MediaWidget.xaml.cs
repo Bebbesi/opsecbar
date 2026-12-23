@@ -14,7 +14,8 @@ namespace OpSecBar.Controls;
 /// <summary>Player musicale: vista compatta nella barra e vista espansa al click.</summary>
 public partial class MediaWidget : UserControl
 {
-    private MediaService? _media;
+    private MediaService? _media; // null mentre il controllo non è caricato
+    private MediaService? _source;
     private AudioService? _audio;
     private readonly DispatcherTimer _volumeTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(800) };
     private bool _syncingVolume;
@@ -27,6 +28,9 @@ public partial class MediaWidget : UserControl
     public MediaWidget()
     {
         InitializeComponent();
+        // Un cambio di tema di Windows scarica e ricarica gli stessi controlli: senza ricollegarsi il player spariva
+        // fino al riavvio dell'app.
+        Loaded += (_, _) => Connect();
         Unloaded += (_, _) => Detach();
         // Lo Slider con IsMoveToPointEnabled "consuma" il click sulla traccia (e.Handled = true) prima dei gestori normali:
         // senza handledEventsToo il primo click spostava solo il cursore e serviva un secondo click per il seek.
@@ -38,9 +42,8 @@ public partial class MediaWidget : UserControl
     public void Attach(MediaService media, AppBarEdge edge, AudioService? audio = null)
     {
         Detach();
-        _media = media;
+        _source = media;
         _audio = audio;
-        _media.PropertyChanged += OnMediaChanged;
         _eq = (Storyboard)Resources["EqStoryboard"];
 
         _vertical = edge is AppBarEdge.Left or AppBarEdge.Right;
@@ -60,10 +63,19 @@ public partial class MediaWidget : UserControl
                 b.Margin = new Thickness(3, 1, 3, 1);
             }
         }
+        Connect();
+    }
+
+    private void Connect()
+    {
+        if (_source == null || _media != null) return;
+        _media = _source;
+        _media.PropertyChanged += OnMediaChanged;
         RefreshAll();
     }
 
     private bool _watchingPosition, _paused;
+
 
     private void StopWatchingPosition()
     {

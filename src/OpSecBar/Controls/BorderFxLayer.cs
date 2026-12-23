@@ -36,6 +36,7 @@ public sealed class BorderFxLayer : Canvas
         _timer.Tick += (_, _) => Tick();
         SizeChanged += (_, _) => Rebuild();
         IsVisibleChanged += (_, _) => Rebuild();
+        Loaded += (_, _) => Rebuild(); // un cambio di tema di Windows scarica e ricarica gli stessi controlli
         Unloaded += (_, _) => Stop();
     }
 
