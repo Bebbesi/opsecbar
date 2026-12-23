@@ -29,6 +29,8 @@
     <ApplicationDefinition Remove="App.xaml" />
     <Page Include="App.xaml" />
     <Resource Include="Assets\opsecbar.ico" />
+    <!-- Chiave pubblica con cui l'app controlla la firma degli aggiornamenti: la crea scripts\sign-release.ps1 -NewKey -->
+    <EmbeddedResource Include="Assets\update-key.pub" LogicalName="update-key.pub" Condition="Exists('Assets\update-key.pub')" />
     <!-- WinForms è referenziato solo per ColorDialog e Screen: niente using globali ambigui -->
     <Using Remove="System.Windows.Forms" />
     <Using Remove="System.Drawing" />

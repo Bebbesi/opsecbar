@@ -172,7 +172,8 @@ You can save your own themes, and import or export them as `.json`.
 
 ### Updates
 Every time it starts, Open TaskBar checks the [latest GitHub release](https://github.com/Bebbesi/opsecbar/releases/latest).
-If a newer version exists it downloads the package, verifies its SHA-256 digest, replaces its files and restarts.
+If a newer version exists it downloads the package, verifies its SHA-256 digest (and its signature, see below), replaces
+its files and restarts. A version that couldn't be installed is not tried again automatically.
 Turn this off in *Settings → System → Install updates automatically*; the same page shows the status and a *Check now* button.
 
 *Get pre-release updates* (same page) follows the most recently published release, test builds included. Turning it
@@ -192,6 +193,29 @@ for further builds on the same day. The tag is stamped into the app's version (e
 git tag b20261112
 git push origin b20261112   # second build of the day: b20261112-2
 ```
+
+#### Signed updates
+The digest comes from GitHub together with the package, so it doesn't protect users from someone who gets into the
+GitHub account. With signing on, the app installs only packages signed with a key that stays on your PC, so nobody can
+publish an update without you. It is off until you create the key:
+
+```powershell
+.\scripts\sign-release.ps1 -NewKey    # once: creates the key and src\OpSecBar\Assets\update-key.pub; commit the .pub file
+```
+
+From then on the Release workflow creates every release and test build as a draft, which you sign and publish with:
+
+```powershell
+.\scripts\sign-release.ps1 v1.2.0
+```
+
+- **The script signs the package it finds in the draft, whoever put it there.** Before confirming, check that you pushed
+  the tag yourself and that you know every change since the last release, the workflow included.
+- **Back up `%USERPROFILE%\.opsecbar\update-key.private`** and never put it on GitHub. Without it, copies that already
+  include the key can't be updated any more: their users have to reinstall by hand.
+- Run the command once for the last release made before the key, too: turning *Get pre-release updates* off goes back
+  to that release, and a copy that includes the key refuses it if it isn't signed.
+- Only updates are covered: `OpSecBar-Setup.exe`, which people download by hand, isn't signed.
 
 ## Safety of the original taskbar
 
@@ -246,6 +270,7 @@ scripts/
   publish.ps1              builds into dist\OpSecBar (-SelfContained to bundle the runtime)
   install.ps1              installs / uninstalls for the current user
   Restore-Taskbar.cmd      one-click taskbar restore
+  sign-release.ps1         creates the update signing key, signs and publishes releases
 src/OpSecBar/
   Program.cs               entry point; lightweight --watchdog and --restore modes
   App.xaml(.cs)            composition: services, bars, lifecycle, error handling
@@ -264,6 +289,7 @@ src/OpSecBar/
     RadioService           Wi-Fi, Bluetooth, airplane mode on/off
     WifiService            Wi-Fi networks: scan, connect, disconnect
     BluetoothService       Bluetooth devices: list, pair, remove (audio connect lives in AudioService)
+    UpdateService          finds, downloads and installs new releases; UpdateSignature checks who published them
     AutoStartService, SystemInfoService
   Windows/                 TaskbarWindow, SettingsWindow, and the panels built on FlyoutWindow:
                            StartMenuWindow, CalendarWindow, QuickSettingsWindow

@@ -9,6 +9,11 @@ name: Release
 # A test build tag like b20261112 (b + year, month, day; b20261112-2 for the second build of the day) publishes a
 # GitHub pre-release instead. The tag is stamped into the app's InformationalVersion (e.g. 1.1.3-b20261112) so the
 # in-app updater knows which build is installed. Only users with "Get pre-release updates" on receive it.
+#
+# Signed updates: once src/OpSecBar/Assets/update-key.pub exists, the app installs only signed packages. The release is
+# then created as a draft, and scripts/sign-release.ps1 signs and publishes it from the PC that has the private key.
+# Never store that key in GitHub: without it, access to this repository alone is not enough to ship an update. The script
+# signs whatever package the draft contains, so check the draft before signing it.
 on:
   push:
     tags: ['v*', 'b*']
@@ -81,5 +86,6 @@ jobs:
             OpSecBar-Setup.exe
             OpSecBar-win-x64.zip
           prerelease: ${{ steps.version.outputs.prerelease }}
+          draft: ${{ hashFiles('src/OpSecBar/Assets/update-key.pub') != '' }}
           body_path: release-notes.md
           generate_release_notes: true

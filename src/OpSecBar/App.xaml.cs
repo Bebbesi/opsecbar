@@ -161,6 +161,7 @@ public partial class App : Application
 
             if (e.Args.Contains("--settings")) ShowSettings();
             if (e.Args.Contains("--updated")) Log.Info($"Aggiornato alla versione {Updates.CurrentLabel}");
+            if (Updates.FailedTag != null) Log.Warn($"L'aggiornamento {Updates.FailedTag} non si è installato: non lo si ritenta da soli");
 
             // A ogni avvio, poco dopo che la barra è comparsa, si controlla se c'è una nuova release.
             var updateCheck = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };

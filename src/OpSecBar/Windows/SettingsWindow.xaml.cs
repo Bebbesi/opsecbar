@@ -1640,10 +1640,13 @@ public partial class SettingsWindow : Window
         {
             UpdateState.Checking => ("Checking for updates…", null, null),
             UpdateState.Downloading => ($"Downloading {char.ToLowerInvariant(found[0])}{found[1..]}…", null, null),
+            UpdateState.Available when u.LatestFailedBefore =>
+                ($"{found} couldn't be installed last time. It won't be tried again automatically.", "Try again", (Action)_app.InstallUpdate),
             UpdateState.Available => ($"{found} is available.", "Install", (Action)_app.InstallUpdate),
             UpdateState.Ready => ($"{found} is ready to install.", "Restart and install", (Action)_app.InstallUpdate),
             UpdateState.UpToDate => ("You're up to date.", "Check now", (Action)(() => _app.CheckForUpdates(false))),
-            UpdateState.Failed => ("Couldn't check for updates. " + u.Error, "Try again", (Action)(() => _app.CheckForUpdates(false))),
+            UpdateState.Failed => ((u.FailedInstalling ? $"{found} wasn't installed. " : "Couldn't check for updates. ") + u.Error,
+                "Try again", (Action)(() => _app.CheckForUpdates(false))),
             _ => ("Not checked yet.", "Check now", (Action)(() => _app.CheckForUpdates(false)))
         };
         FrameworkElement control = action != null && run != null ? Btn(action, run, u.State is UpdateState.Available or UpdateState.Ready) : Gap(0);

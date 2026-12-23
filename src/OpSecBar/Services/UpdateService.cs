@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using OpSecBar.Core;
@@ -16,8 +17,9 @@ public enum UpdateState { Idle, Checking, UpToDate, Available, Downloading, Read
 /// Aggiornamento automatico dalle release di GitHub.
 /// A ogni avvio controlla l'ultima release pubblicata (o, con le pre-release attive, la più recente in assoluto,
 /// build di prova "b20261112" comprese); se è più recente della versione in esecuzione scarica lo zip,
-/// ne verifica l'impronta SHA-256 (quando GitHub la fornisce), lo estrae e sostituisce i file dopo l'uscita dell'app,
-/// che poi viene riavviata. La taskbar di Windows viene ripristinata durante il cambio, come in una normale uscita.
+/// ne verifica l'impronta SHA-256 e la firma (vedi <see cref="UpdateSignature"/>), lo estrae e sostituisce i file dopo
+/// l'uscita dell'app, che poi viene riavviata. La taskbar di Windows viene ripristinata durante il cambio, come in una
+/// normale uscita.
 /// </summary>
 public sealed class UpdateService
 {
@@ -31,7 +33,7 @@ public sealed class UpdateService
     };
 
     private static readonly HttpClient Http = CreateClient();
-    private string? _downloadUrl, _expectedSha256, _stagedDir;
+    private string? _downloadUrl, _signatureUrl, _expectedSha256, _stagedDir;
     private bool _busy;
 
     public UpdateState State { get; private set; } = UpdateState.Idle;
@@ -51,6 +53,33 @@ public sealed class UpdateService
     /// <summary>Si lascia la build di prova installata per tornare a una release normale.</summary>
     public bool LeavingPrerelease => CurrentBuild != null && LatestTag != null && !LatestIsPrerelease;
     public string? Error { get; private set; }
+    /// <summary>L'errore riguarda lo scaricamento o l'installazione della release trovata, non la ricerca.</summary>
+    public bool FailedInstalling { get; private set; }
+
+    /// <summary>
+    /// Appunto lasciato prima di installare: versione in esecuzione e versione in arrivo, una per riga. Se all'avvio
+    /// successivo gira ancora la stessa versione, i file non sono stati sostituiti.
+    /// </summary>
+    private static string AttemptFile => Path.Combine(AppPaths.DataDir, "update.attempt");
+    /// <summary>Tag della release che questa versione ha già provato a installare senza riuscirci; null se non ce n'è.</summary>
+    public string? FailedTag { get; }
+    /// <summary>La release trovata è quella che non si è installata: la si riprova solo se lo chiede l'utente.</summary>
+    public bool LatestFailedBefore => LatestTag != null && LatestTag.Equals(FailedTag, StringComparison.OrdinalIgnoreCase);
+
+    public UpdateService() => FailedTag = ReadFailedAttempt();
+
+    private string? ReadFailedAttempt()
+    {
+        try
+        {
+            if (!File.Exists(AttemptFile)) return null;
+            string[] lines = File.ReadAllLines(AttemptFile);
+            if (lines.Length >= 2 && lines[0].Equals(CurrentTag, StringComparison.OrdinalIgnoreCase)) return lines[1];
+            File.Delete(AttemptFile); // gira un'altra versione: l'installazione è riuscita
+        }
+        catch (Exception ex) { Log.Warn("Esito dell'ultimo aggiornamento: " + ex.Message); }
+        return null;
+    }
 
     /// <summary>Sollevato (su un thread qualsiasi) quando cambia lo stato.</summary>
     public event Action? Changed;
@@ -162,6 +191,8 @@ public sealed class UpdateService
 
     private bool IsCurrent(Release r) => r.Tag.Equals(CurrentTag, StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsOurs(string url) => AllowedDownloadPrefixes.Any(p => url.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
     /// Controlla l'ultima release su <see cref="Repository"/> e, se lì non c'è un aggiornamento, su
     /// <see cref="FallbackRepository"/>. Con <paramref name="install"/> scarica e prepara subito l'aggiornamento.
@@ -175,6 +206,7 @@ public sealed class UpdateService
     {
         if (_busy) return false;
         _busy = true;
+        FailedInstalling = false;
         try
         {
             Set(UpdateState.Checking);
@@ -232,20 +264,25 @@ public sealed class UpdateService
                 return false;
             }
 
-            _downloadUrl = null;
-            _expectedSha256 = null;
+            _downloadUrl = _signatureUrl = _expectedSha256 = null;
             if (pick.Json.TryGetProperty("assets", out JsonElement assets))
             {
+                string package = "";
                 foreach (JsonElement asset in assets.EnumerateArray())
                 {
                     string name = asset.GetProperty("name").GetString() ?? "";
                     string url = asset.GetProperty("browser_download_url").GetString() ?? "";
-                    if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
-                        !AllowedDownloadPrefixes.Any(p => url.StartsWith(p, StringComparison.OrdinalIgnoreCase))) continue;
+                    if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) || !IsOurs(url)) continue;
+                    package = name;
                     _downloadUrl = url;
-                    if (asset.TryGetProperty("digest", out JsonElement digest) && digest.GetString() is string d && d.StartsWith("sha256:"))
-                        _expectedSha256 = d["sha256:".Length..];
+                    _expectedSha256 = asset.TryGetProperty("digest", out JsonElement digest) && digest.GetString() is string d && d.StartsWith("sha256:")
+                        ? d["sha256:".Length..] : null;
                     if (name.Contains("win-x64", StringComparison.OrdinalIgnoreCase)) break;
+                }
+                foreach (JsonElement asset in assets.EnumerateArray())
+                {
+                    string url = asset.GetProperty("browser_download_url").GetString() ?? "";
+                    if (asset.GetProperty("name").GetString() == package + UpdateSignature.Extension && IsOurs(url)) _signatureUrl = url;
                 }
             }
 
@@ -258,6 +295,13 @@ public sealed class UpdateService
             Log.Info($"Aggiornamento disponibile: {CurrentLabel} -> {LatestLabel}{(LatestIsPrerelease ? " (pre-release)" : "")} da {pick.Repo}");
             Set(UpdateState.Available);
             if (!install) return false;
+            // I file erano rimasti quelli vecchi: riprovarci a ogni avvio vorrebbe dire riscaricare il pacchetto e
+            // riavviare la barra all'infinito. Dalle Impostazioni la si può sempre reinstallare a mano.
+            if (LatestFailedBefore)
+            {
+                Log.Warn($"L'installazione di {LatestLabel} non è riuscita la volta scorsa: non la riprovo da solo");
+                return false;
+            }
             return await DownloadCoreAsync();
         }
         catch (Exception ex)
@@ -286,9 +330,21 @@ public sealed class UpdateService
 
     private async Task<bool> DownloadCoreAsync()
     {
+        FailedInstalling = true; // da qui in poi un errore riguarda l'installazione
         if (!CanSelfUpdate)
         {
             Set(UpdateState.Failed, "Development builds are not updated automatically.");
+            return false;
+        }
+        // Prima di scaricare 75 MB e di chiudere la barra: se i file non si possono sostituire è inutile provarci.
+        if (!InstallFolderIsWritable())
+        {
+            Set(UpdateState.Failed, "Open TaskBar isn't allowed to change the files in its own folder. Install the new version with OpSecBar-Setup.exe instead.");
+            return false;
+        }
+        if (UpdateSignature.Required && _signatureUrl == null)
+        {
+            Set(UpdateState.Failed, "This version hasn't been signed by the Open TaskBar team.");
             return false;
         }
 
@@ -302,15 +358,21 @@ public sealed class UpdateService
         await using (FileStream target = File.Create(zipPath))
             await source.CopyToAsync(target);
 
-        if (_expectedSha256 != null)
+        string sha256;
+        await using (FileStream file = File.OpenRead(zipPath))
+            sha256 = Convert.ToHexString(await SHA256.HashDataAsync(file));
+        // Senza l'impronta di GitHub solo la firma può garantire per il pacchetto.
+        if (_expectedSha256 == null ? !UpdateSignature.Required : !sha256.Equals(_expectedSha256, StringComparison.OrdinalIgnoreCase))
         {
-            await using FileStream file = File.OpenRead(zipPath);
-            string actual = Convert.ToHexString(await SHA256.HashDataAsync(file));
-            if (!actual.Equals(_expectedSha256, StringComparison.OrdinalIgnoreCase))
-            {
-                Set(UpdateState.Failed, "The downloaded package failed its integrity check.");
-                return false;
-            }
+            Set(UpdateState.Failed, "The downloaded package failed its integrity check.");
+            return false;
+        }
+        // L'impronta arriva da GitHub insieme al pacchetto: dice che il download è integro, non chi l'ha pubblicato.
+        if (UpdateSignature.Required && !UpdateSignature.IsValid(LatestTag!, sha256, await Http.GetStringAsync(_signatureUrl)))
+        {
+            Log.Error($"Firma non valida per l'aggiornamento {LatestLabel}");
+            Set(UpdateState.Failed, "The downloaded package isn't signed by the Open TaskBar team, so it was not installed.");
+            return false;
         }
 
         string extractDir = Path.Combine(updateRoot, "files");
@@ -328,6 +390,57 @@ public sealed class UpdateService
         return true;
     }
 
+    /// <summary>L'app può sostituire i propri file? Si prova a crearne uno: i soli permessi della cartella non dicono tutto.</summary>
+    private static bool InstallFolderIsWritable()
+    {
+        try
+        {
+            string probe = Path.Combine(AppContext.BaseDirectory, $"update-{Guid.NewGuid():N}.tmp");
+            using var file = new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Cartella del programma non scrivibile: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Script che sostituisce i file a barra chiusa e la riavvia, riuscita o no la copia. È sempre lo stesso e in puro
+    /// ASCII: cartelle e processi gli arrivano come variabili d'ambiente, perché cmd.exe non legge i .cmd in UTF-8 e
+    /// scritte qui dentro le lettere accentate (es. C:\Users\Nicolò) diventerebbero un'altra cartella.
+    /// </summary>
+    private const string InstallScript = """
+        @echo off
+        rem Written by Open TaskBar: waits for the app to exit, replaces its files, starts it again.
+        rem Keep this plain ASCII: the BAR_ values come from the app as environment variables.
+        setlocal
+        set "SYS=%SystemRoot%\System32"
+        set "RESULT="
+        set /a TRIES=0
+
+        :wait
+        set "RUNNING="
+        for %%p in (%BAR_PIDS%) do "%SYS%\tasklist.exe" /fi "pid eq %%p" /fi "imagename eq OpSecBar.exe" 2>nul | "%SYS%\find.exe" /i "OpSecBar.exe" >nul && set "RUNNING=1"
+        if not defined RUNNING goto copy
+        set /a TRIES+=1
+        if %TRIES% equ 30 for %%p in (%BAR_PIDS%) do "%SYS%\taskkill.exe" /pid %%p /f >nul 2>&1
+        if %TRIES% geq 40 goto restart
+        "%SYS%\timeout.exe" /t 1 /nobreak >nul
+        goto wait
+
+        :copy
+        rem If the program cannot be written (read-only folder, copy in use by another Windows user), leave every file as it is.
+        2>nul (>>"%BAR_INSTALL%\OpSecBar.exe" (call )) || goto restart
+        "%SYS%\robocopy.exe" "%BAR_STAGED%" "%BAR_INSTALL%\." /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul
+        if not errorlevel 8 set "RESULT=--updated"
+
+        :restart
+        endlocal & set "BAR_SCRIPT=" & set "BAR_PIDS=" & set "BAR_STAGED=" & set "BAR_INSTALL=" & start "" "%BAR_INSTALL%\OpSecBar.exe" %RESULT%
+
+        """;
+
     /// <summary>
     /// Avvia lo script che attende la chiusura di Open TaskBar, copia i nuovi file e lo riavvia.
     /// Il chiamante deve poi chiudere l'app (uscita normale, che ripristina la taskbar di Windows).
@@ -337,28 +450,21 @@ public sealed class UpdateService
         if (State != UpdateState.Ready || _stagedDir == null) return false;
         try
         {
-            string installDir = AppContext.BaseDirectory.TrimEnd('\\');
             string script = Path.Combine(AppPaths.DataDir, "update", "apply-update.cmd");
-            File.WriteAllText(script, string.Join("\r\n",
-                "@echo off",
-                "rem Generated by Open TaskBar: waits for the app to exit, copies the new files, starts it again.",
-                "set /a tries=0",
-                ":wait",
-                "tasklist /fi \"imagename eq OpSecBar.exe\" 2>nul | find /i \"OpSecBar.exe\" >nul",
-                "if not errorlevel 1 (",
-                "  set /a tries+=1",
-                "  if %tries% geq 30 taskkill /im OpSecBar.exe /f >nul 2>&1",
-                "  timeout /t 1 /nobreak >nul",
-                "  goto wait",
-                ")",
-                $"robocopy \"{_stagedDir}\" \"{installDir}\" /E /R:5 /W:1 /NFL /NDL /NJH /NJS /NP >nul",
-                $"start \"\" \"{Path.Combine(installDir, "OpSecBar.exe")}\" --updated",
-                ""));
+            File.WriteAllText(script, InstallScript.ReplaceLineEndings("\r\n"), Encoding.ASCII);
 
-            Process.Start(new ProcessStartInfo("cmd.exe", $"/c \"{script}\"")
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /s /c \"\"%BAR_SCRIPT%\"\"")
             {
                 UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetTempPath()
-            });
+            };
+            start.Environment["BAR_SCRIPT"] = script;
+            // Anche il watchdog tiene aperti i file dell'app, e si chiude subito dopo di lei.
+            start.Environment["BAR_PIDS"] = $"{Environment.ProcessId} {TaskbarGuard.WatchdogPid}";
+            start.Environment["BAR_STAGED"] = _stagedDir;
+            start.Environment["BAR_INSTALL"] = AppContext.BaseDirectory.TrimEnd('\\');
+
+            File.WriteAllLines(AttemptFile, new[] { CurrentTag, LatestTag! });
+            Process.Start(start);
             Log.Info($"Installazione aggiornamento {LatestLabel} avviata");
             return true;
         }

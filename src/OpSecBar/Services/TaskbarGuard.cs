@@ -242,16 +242,20 @@ public static class TaskbarGuard
         }
     }
 
+    /// <summary>Processo watchdog avviato da questa istanza (0 se non è partito).</summary>
+    public static int WatchdogPid { get; private set; }
+
     public static void StartWatchdog()
     {
         try
         {
             string? exe = Environment.ProcessPath;
             if (exe == null) return;
-            Process.Start(new ProcessStartInfo(exe, $"--watchdog {Environment.ProcessId}")
+            using Process? watchdog = Process.Start(new ProcessStartInfo(exe, $"--watchdog {Environment.ProcessId}")
             {
                 UseShellExecute = false, CreateNoWindow = true
             });
+            WatchdogPid = watchdog?.Id ?? 0;
         }
         catch (Exception ex) { Log.Error("Avvio watchdog fallito", ex); }
     }
