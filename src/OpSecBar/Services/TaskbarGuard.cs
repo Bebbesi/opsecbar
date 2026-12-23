@@ -10,7 +10,7 @@ namespace OpSecBar.Services;
 /// - Explorer.exe NON viene mai terminato: la taskbar viene solo nascosta (stato auto-hide + finestra nascosta).
 /// - Lo stato originale viene scritto su disco prima di nasconderla, così può essere ripristinato anche dopo un crash.
 /// - Un processo "watchdog" separato attende la fine del processo principale e ripristina la taskbar
-///   se OpSecBar termina in modo anomalo (crash, kill dal Task Manager...).
+///   se OpSecBar termina in modo anomalo (crash, kill dal Task Manager...). Ascolta anche il tasto di emergenza.
 /// Questa classe non dipende da WPF né da ManagedShell, così il watchdog resta leggerissimo.
 /// </summary>
 public static class TaskbarGuard
@@ -260,6 +260,43 @@ public static class TaskbarGuard
         catch (Exception ex) { Log.Error("Avvio watchdog fallito", ex); }
     }
 
+    /// <summary>
+    /// Ctrl+Alt+Shift+Q chiude OpSecBar e ripristina la taskbar di Windows. Lo ascolta il watchdog e non la barra, perché
+    /// serve soprattutto quando la barra è bloccata: se non si chiude da sola entro tre secondi, la termina.
+    /// </summary>
+    private static void WatchEmergencyKey(int barPid)
+    {
+        try
+        {
+            using var bar = Process.GetProcessById(barPid);
+            _ = bar.SafeHandle;
+            // Dopo un riavvio la combinazione è ancora, per qualche istante, del watchdog precedente.
+            for (int tries = 1; !Native.RegisterHotKey(IntPtr.Zero, 1, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_SHIFT, 0x51); tries++)
+            {
+                if (tries == 20)
+                {
+                    Log.Warn("Tasto di emergenza Ctrl+Alt+Shift+Q non registrato (già in uso)");
+                    return;
+                }
+                Thread.Sleep(500);
+            }
+
+            while (Native.GetMessage(out Native.MSG msg, IntPtr.Zero, 0, 0) > 0)
+            {
+                if (msg.message != Native.WM_HOTKEY) continue;
+                Log.Info("Tasto di emergenza premuto");
+                if (Program.TryOpenEvent(Program.ExitEventName, out EventWaitHandle? exit))
+                {
+                    using (exit) exit.Set();
+                    if (bar.WaitForExit(3000)) return;
+                }
+                Log.Warn("OpSecBar non risponde: lo termino");
+                bar.Kill();
+            }
+        }
+        catch (Exception ex) { Log.Error("Tasto di emergenza", ex); }
+    }
+
     /// <summary>Corpo del processo watchdog: aspetta la fine del processo principale e ripristina la taskbar.</summary>
     public static int RunWatchdog(int parentPid)
     {
@@ -270,6 +307,7 @@ public static class TaskbarGuard
             // L'handle va aperto finché il processo è vivo: a processo finito il PID non si apre più e il codice d'uscita
             // non sarebbe leggibile.
             _ = parent.SafeHandle;
+            new Thread(() => WatchEmergencyKey(parentPid)) { IsBackground = true }.Start();
             parent.WaitForExit();
             exitCode = parent.ExitCode;
         }

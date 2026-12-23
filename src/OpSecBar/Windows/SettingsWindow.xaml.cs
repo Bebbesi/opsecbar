@@ -1625,7 +1625,7 @@ public partial class SettingsWindow : Window
             Toggle(S.HideWindowsTaskbar, v => S.HideWindowsTaskbar = v));
 
         var recovery = Section("Recovery");
-        Row(recovery, "Emergency exit", "Closes Open TaskBar and restores the Windows taskbar from anywhere.", KeyCaps("Ctrl", "Alt", "Shift", "Q"));
+        Row(recovery, "Emergency exit", "Closes Open TaskBar and restores the Windows taskbar from anywhere, even if the bar is frozen.", KeyCaps("Ctrl", "Alt", "Shift", "Q"));
         Row(recovery, "Restart Open TaskBar", null, Btn("Restart", () => _app.ExitApp(true)));
         Row(recovery, "Exit Open TaskBar", "Restores the Windows taskbar.", Btn("Exit", () => _app.ExitApp()));
 

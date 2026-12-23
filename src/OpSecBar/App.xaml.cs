@@ -71,8 +71,6 @@ public partial class App : Application
     private int _recentErrors;
     private DateTime _lastError = DateTime.MinValue;
 
-    private const int EmergencyHotkeyId = 0x4E42;
-
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -568,29 +566,15 @@ public partial class App : Application
         catch (Exception ex) { Log.Error("SeedDefaults", ex); }
     }
 
-    // ---- Segnali esterni e tasto di emergenza --------------------------------------------------
+    // ---- Segnali esterni -----------------------------------------------------------------------
 
+    /// <summary>Richieste di altri processi: --restore, il tasto di emergenza (watchdog), un secondo avvio dell'app.</summary>
     private void RegisterSignals()
     {
         _exitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ExitEventName);
         _showSettingsEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowSettingsEventName);
         ThreadPool.RegisterWaitForSingleObject(_exitEvent, (_, _) => Dispatcher.BeginInvoke(() => ExitApp()), null, -1, false);
         ThreadPool.RegisterWaitForSingleObject(_showSettingsEvent, (_, _) => Dispatcher.BeginInvoke(ShowSettings), null, -1, false);
-
-        // Ctrl+Alt+Shift+Q: chiude OpSecBar e ripristina la taskbar di Windows, qualunque cosa accada alla UI.
-        if (Native.RegisterHotKey(IntPtr.Zero, EmergencyHotkeyId, Native.MOD_CONTROL | Native.MOD_ALT | Native.MOD_SHIFT, 0x51))
-            ComponentDispatcher.ThreadPreprocessMessage += OnThreadMessage;
-        else
-            Log.Warn("Tasto di emergenza Ctrl+Alt+Shift+Q non registrato (già in uso)");
-    }
-
-    private void OnThreadMessage(ref MSG msg, ref bool handled)
-    {
-        if (msg.message == Native.WM_HOTKEY && msg.wParam.ToInt32() == EmergencyHotkeyId)
-        {
-            handled = true;
-            ExitApp();
-        }
     }
 
     // ---- Disinstallazione ----------------------------------------------------------------------
@@ -633,7 +617,6 @@ public partial class App : Application
         try { _clickShield?.Dispose(); } catch { }
         try { if (_foregroundHook != IntPtr.Zero) Native.UnhookWinEvent(_foregroundHook); } catch { }
         try { _trayKeeper?.Dispose(); } catch { }
-        try { Native.UnregisterHotKey(IntPtr.Zero, EmergencyHotkeyId); } catch { }
         try { _settingsWindow?.Close(); } catch { }
         foreach (FlyoutWindow flyout in Flyouts.ToList())
         {

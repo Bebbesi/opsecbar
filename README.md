@@ -84,6 +84,7 @@ Start with Windows can be enabled from *Settings → System*.
 | `scripts\install.ps1 -Uninstall` | Uninstalls: restores the taskbar and removes files, shortcut and autostart entry. |
 
 > **Emergency key: `Ctrl + Alt + Shift + Q`** closes Open TaskBar and immediately restores the Windows taskbar.
+> It works even if the bar is frozen: after three seconds without an answer, the bar is ended.
 
 ## What it does
 
@@ -222,7 +223,7 @@ From then on the Release workflow creates every release and test build as a draf
 1. **Explorer is never closed**: the Windows taskbar is set to auto-hide and hidden; its original state is saved to disk.
 2. **Restored on exit**: the menu, Settings, `--restore`, the emergency key and system shutdown all put everything back.
 3. **Watchdog**: a second lightweight process watches OpSecBar. If it crashes or is killed from Task Manager,
-   the taskbar is restored within half a second.
+   the taskbar is restored within half a second. It also listens for the emergency key, so a frozen bar can't block it.
 4. **Restored on startup**: if even the watchdog fails, the next launch of Open TaskBar restores the saved state
    before doing anything else.
 
