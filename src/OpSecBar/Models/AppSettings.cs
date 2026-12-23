@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using OpSecBar.Core;
 
 namespace OpSecBar.Models;
@@ -537,6 +538,28 @@ public static class JsonOptions
         PropertyNameCaseInsensitive = true,
         ReadCommentHandling = JsonCommentHandling.Skip,
         AllowTrailingCommas = true,
-        Converters = { new JsonStringEnumConverter() }
+        Converters = { new TolerantEnums() },
+        TypeInfoResolver = new DefaultJsonTypeInfoResolver { Modifiers = { SkipUnknownEnums } }
     };
+
+    /// <summary>
+    /// Un'opzione sconosciuta (scritta da una versione più recente, es. un nuovo bordo animato) lascia la proprietà al suo
+    /// valore predefinito invece di far scartare tutto il file. Chi ha un proprio convertitore decide da sé.
+    /// </summary>
+    private static void SkipUnknownEnums(JsonTypeInfo type)
+    {
+        foreach (JsonPropertyInfo property in type.Properties)
+        {
+            if (!property.PropertyType.IsEnum || property.CustomConverter != null || property.Set is not { } set) continue;
+            property.Set = (target, value) => { if (Enum.IsDefined(property.PropertyType, value!)) set(target, value); };
+        }
+    }
+
+    private sealed class TolerantEnums : JsonConverterFactory
+    {
+        public override bool CanConvert(Type type) => type.IsEnum;
+
+        public override JsonConverter CreateConverter(Type type, JsonSerializerOptions options) =>
+            (JsonConverter)Activator.CreateInstance(typeof(TolerantEnumConverter<>).MakeGenericType(type))!;
+    }
 }
